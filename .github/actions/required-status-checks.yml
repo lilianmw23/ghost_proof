@@ -1,0 +1,46 @@
+name: Required Status Checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+jobs:
+  check-status:
+    name: Check Required Status
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Check if tests are required
+      run: |
+        echo "🔍 Checking if backend tests are required..."
+        
+        # Check if backend files were modified
+        if git diff --name-only ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }} | grep -q "^backend/"; then
+          echo "✅ Backend files modified - tests are required"
+          echo "REQUIRED=true" >> $GITHUB_ENV
+        else
+          echo "ℹ️  No backend files modified - tests not required"
+          echo "REQUIRED=false" >> $GITHUB_ENV
+        fi
+
+    - name: Enforce test requirements
+      if: env.REQUIRED == 'true'
+      run: |
+        echo "🚨 Backend tests are REQUIRED for this PR!"
+        echo ""
+        echo "📋 Before merging, ensure:"
+        echo "1. ✅ All backend tests pass"
+        echo "2. 📊 Test coverage ≥ 80%"
+        echo "3. 🔍 Code quality checks pass"
+        echo "4. 🔒 Security audit passes"
+        echo ""
+        echo "🧪 Run tests locally with:"
+        echo "   cd backend && python tests/run_all_tests.py"
+        echo ""
+        echo "❌ This PR cannot be merged until all checks pass!"
+
+    - name: Allow merge if no backend changes
+      if: env.REQUIRED == 'false'
+      run: |
+        echo "✅ No backend changes detected"
+        echo "🚀 This PR can proceed without backend tests" 

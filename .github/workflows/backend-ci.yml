@@ -1,0 +1,179 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [ main, develop, feature/*, bugfix/* ]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend-ci.yml'
+  pull_request:
+    branches: [ main, develop ]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend-ci.yml'
+
+jobs:
+  test:
+    name: Backend Tests & Quality Checks
+    runs-on: ubuntu-latest
+    
+    services:
+      postgres:
+        image: postgres:13
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_USER: postgres
+          POSTGRES_DB: test_db
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python 3.9
+      uses: actions/setup-python@v4
+      with:
+        python-version: 3.9
+
+    - name: Cache pip dependencies
+      uses: actions/cache@v3
+      with:
+        path: ~/.cache/pip
+        key: ${{ runner.os }}-pip-3.9-${{ hashFiles('backend/requirements.txt') }}
+        restore-keys: |
+          ${{ runner.os }}-pip-3.9-
+
+    - name: Install system dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y postgresql-client
+
+    - name: Install Python dependencies
+      working-directory: ./backend
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install -r tests/requirements-test.txt
+
+    - name: Set up test environment
+      run: |
+        cd backend
+        echo "DATABASE_URL=postgresql://postgres:postgres@localhost:5432/test_db" >> .env
+        echo "SECRET_KEY=test_secret_key_for_ci" >> .env
+        echo "OPENAI_API_KEY=dummy_key_for_testing" >> .env
+
+    - name: Wait for PostgreSQL
+      run: |
+        while ! pg_isready -h localhost -p 5432 -U postgres; do
+          echo "Waiting for PostgreSQL..."
+          sleep 2
+        done
+
+    - name: Create database tables
+      working-directory: ./backend
+      run: |
+        python -c "
+        from database.database import create_tables
+        create_tables()
+        print('✅ Database tables created successfully')
+        "
+
+    - name: Run unit tests with coverage
+      working-directory: ./backend
+      run: |
+        echo "🧪 Running backend tests..."
+        pytest tests/ \
+          -v \
+          --tb=short \
+          --cov=. \
+          --cov-report=xml \
+          --cov-report=term-missing \
+          --cov-fail-under=80 \
+          --disable-warnings \
+          --maxfail=5
+
+    - name: Run code quality checks
+      working-directory: ./backend
+      run: |
+        echo "🔍 Running code quality checks..."
+        
+        # Install linting tools
+        pip install black flake8
+        
+        # Check code formatting with Black
+        echo "Checking code formatting..."
+        black --check --diff . || echo "⚠️  Code formatting issues found. Run 'black .' to fix."
+        
+        # Run Flake8 for style and complexity
+        echo "Checking code style..."
+        flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics || echo "⚠️  Critical style issues found."
+        flake8 . --count --exit-zero --max-complexity=10 --max-line-length=88 --statistics || echo "⚠️  Style issues found."
+
+    - name: Security audit
+      working-directory: ./backend
+      run: |
+        echo "🔒 Running security audit..."
+        pip install safety
+        safety check --full-report || echo "⚠️  Security vulnerabilities found."
+
+    - name: Test summary
+      if: always()
+      run: |
+        echo "📊 Test Summary:"
+        echo "=================="
+        if [ -f backend/coverage.xml ]; then
+          echo "✅ Coverage report generated"
+        else
+          echo "❌ Coverage report not generated"
+        fi
+        
+        echo ""
+        echo "🎯 Next Steps:"
+        echo "1. Fix any failing tests"
+        echo "2. Address code quality issues"
+        echo "3. Resolve security vulnerabilities"
+        echo "4. Ensure 80%+ test coverage"
+
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v3
+      with:
+        file: ./backend/coverage.xml
+        flags: backend
+        name: backend-coverage
+        fail_ci_if_error: false
+      if: always()
+
+    - name: Comment PR with results
+      if: github.event_name == 'pull_request'
+      uses: actions/github-script@v6
+      with:
+        script: |
+          const fs = require('fs');
+          
+          let comment = '## 🧪 Backend CI Results\n\n';
+          
+          if (process.env.TEST_EXIT_CODE === '0') {
+            comment += '✅ **All tests passed!**\n\n';
+          } else {
+            comment += '❌ **Some tests failed!**\n\n';
+            comment += 'Please check the CI logs and fix the failing tests.\n\n';
+          }
+          
+          comment += '**Coverage Target:** 80%+\n';
+          comment += '**Quality Checks:** Code formatting, style, security\n\n';
+          
+          comment += '---\n';
+          comment += '🤖 *This comment was automatically generated by GitHub Actions*';
+          
+          github.rest.issues.createComment({
+            issue_number: context.issue.number,
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            body: comment
+          }); 

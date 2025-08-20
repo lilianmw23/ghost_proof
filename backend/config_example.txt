@@ -1,0 +1,14 @@
+# OpenAI API Configuration
+# Get your API key from: https://platform.openai.com/api-keys
+# Copy this file to .env and fill in your actual API key
+
+OPENAI_API_KEY=sk-your-actual-api-key-here
+
+# Other optional configurations
+# DATABASE_URL=sqlite:///ghost_proof_ai.db
+# JWT_SECRET=your-jwt-secret-here
+
+# To use this:
+# 1. Copy this file to .env: cp config_example.txt .env
+# 2. Edit .env and replace "sk-your-actual-api-key-here" with your real API key
+# 3. Restart the backend 
